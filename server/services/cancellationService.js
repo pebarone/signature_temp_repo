@@ -19,7 +19,7 @@ const { locate, normalizeName } = require('../domain/workflowSteps');
 const {
   CANCEL_STATES, TARGET, classifyCancelState, selectCancelTarget, parseTargets, classifyCancelOutcome, countSignatures
 } = require('../domain/cancellation');
-const { cancelRequestedPatch } = require('../domain/agreementState');
+const { STATES, cancelRequestedPatch } = require('../domain/agreementState');
 const { KINDS, classifyAgreementStatus } = require('../domain/eventPolicy');
 const { ServiceError } = require('./signatureService');
 const { createWorkflowStopper } = require('./workflowStop');
@@ -619,6 +619,12 @@ function createCancellationService({
         { agreements: target.records.map(summary) });
     }
     if (target.kind === TARGET.CLOSED) {
+      // Expirado no pipeline (state 'expired', disposição já entregue): mostra-se como caducado, não como concluido
+      if (target.record.state === STATES.EXPIRED) {
+        return previewItem(workflowId, 'caducado', false,
+          'El acuerdo caducó en Adobe Sign (plazo de firma vencido); no hay nada que cancelar.',
+          { agreementId: target.record.id, agreement: summary(target.record) });
+      }
       return previewItem(workflowId, 'concluido', false,
         `El acuerdo más reciente del flujo ya concluyó (estado ${target.record.state}); no hay nada que cancelar.`,
         { agreementId: target.record.id, agreement: summary(target.record) });
@@ -637,6 +643,12 @@ function createCancellationService({
       return previewItem(workflowId, 'no_disponible', null, 'Adobe Sign no disponible; intente nuevamente.', { agreementId });
     }
     const base = { agreementId, adobeStatus: status };
+
+    // Caducado en Adobe (plazo de firma vencido): no hay nada que cancelar. /cancel sigue recusando EXPIRED (NOT_CANCELABLE).
+    if (status === 'EXPIRED') {
+      return previewItem(workflowId, 'caducado', false,
+        'El acuerdo caducó en Adobe Sign (plazo de firma vencido); no hay nada que cancelar.', base);
+    }
 
     switch (classifyCancelState(status)) {
       case CANCEL_STATES.SIGNED:

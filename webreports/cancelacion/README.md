@@ -41,6 +41,8 @@ acentos), desde e hasta (início do sub-fluxo, inclusivos); vazio = sem filtro. 
 de atributos com os `wf_attrid` de `ATRIBUTOS_FIRMA` (4, 7, 6, iguais em todos os clones do mapa Firma). Quando o Empleado
 (4) vem vazio, como nos `Firma_Contratación_Inactivo` do QA, a coluna e o filtro de empregado usam o Email Firmante 1 (10). Tabela com
 checkboxes, "Seleccionar todos" e contador "Seleccionados: N de 20" (`MAX_FLUJOS`; passando dele a página não deixa marcar mais).
+A coluna **Estado del flujo** mostra o estado do processo pai em Content (`EstadoFlujo`): `2` → En curso, `-1` → Concluido,
+`-2` → Detenido; vazio ou não numérico → `—`; outro inteiro → `Otro (código N)` (sem significado confirmado).
 A seleção fica em sessionStorage entre buscas (sem ele, só em memória). Um aviso diz que a revisão pode transferir a tarefa ao
 usuário de integração.
 
@@ -56,10 +58,10 @@ ao reabrir, a página mostra os IDs gravados e oferece a revisão.
 
 **C. Revisar.** `POST /auth` (workflow de cancelamento) e `POST /cancel/preview`; nada é cancelado nem gravado. Grupos:
 - **Se cancelarán**: `cancelable: true` (`abierto`, `firma_parcial`, `ya_cancelado`). Firma parcial mostra o aviso, a quantidade de
-  firmas e a data da última;
+  firmas e a data da última. Rótulos exibidos: `abierto` = "Pendiente de firma", `ya_cancelado` = "Cancelado";
 - **Firmados — regularizar, no cancelar** (bloco destacado): `firmado`;
-- **No se cancelarán**: os demais, com o motivo (`rechazado`, `no_cancelable`, `concluido`, `ambiguo`, `no_encontrado`,
-  `no_existe_en_adobe`);
+- **No se cancelarán**: os demais, com o motivo (`rechazado`, `no_cancelable`, `caducado`, `concluido`, `ambiguo`, `no_encontrado`,
+  `no_existe_en_adobe`); `caducado` = "Caducado" (plazo de firma vencido, sem nada a cancelar);
 - **No se pudieron revisar**: `no_disponible` e `pendiente`, com "Revisar de nuevo";
 - `resultFieldMissing: true`: erro de configuração (falta `IDs Cancelados` no formulário); não há botão de confirmar;
 - `subworkflowIgnored: true`: nota de que o subflujo foi ignorado;
@@ -162,10 +164,10 @@ Textos em espanhol, como na página. "Reintentar" diz se o botão faz sentido. O
 | `AGREEMENT_NOT_FOUND` | No se encontró un acuerdo de firma; soporte adopta con `POST /admin/adopt/{id}` | sim |
 | `AGREEMENT_NOT_FOUND_IN_ADOBE` | El acuerdo ya no existe en Adobe Sign; no hay nada que cancelar | não |
 | `AMBIGUOUS` | Más de un acuerdo abierto; no se canceló ninguno. Cancelar por separado: un flujo en "ID Flujo a Cancelar" y el subflujo en "ID Subflujo a Cancelar" | não |
-| `AGREEMENT_CLOSED` | El acuerdo más reciente de este flujo ya concluyó | não |
+| `AGREEMENT_CLOSED` | El acuerdo más reciente de este flujo ya concluyó. Si concluyó por caducidad (`agreement.state` = `expired`), la página muestra "Caducado" con el texto de plazo vencido | não |
 | `ALREADY_SIGNED` | El acuerdo ya fue firmado por todos; no se puede cancelar. Regularizar el flujo | não |
 | `ALREADY_REJECTED` | Un firmante rechazó el acuerdo; el flujo original recibirá el rechazo | não |
-| `NOT_CANCELABLE` | El estado del acuerdo en Adobe Sign no permite cancelarlo | não |
+| `NOT_CANCELABLE` | El estado del acuerdo en Adobe Sign no permite cancelarlo. Con `adobeStatus` EXPIRED, la página muestra el rótulo "Caducado" (tipo neutro) y el texto de plazo vencido | não |
 | `IN_PROGRESS` | Ya hay una cancelación en curso para este acuerdo | sim |
 | `BUDGET_EXCEEDED` | No alcanzó el tiempo para este flujo; los ya cancelados no se vuelven a cancelar | sim |
 | `UNEXPECTED_ERROR` | Error inesperado; si persiste, avisar a soporte | sim |

@@ -378,7 +378,7 @@ REASIGNADO_OK
     td.num { font-family: var(--font-mono); font-size: var(--text-xs); white-space: nowrap; padding-top: var(--space-3); }
     td.num:nth-child(2) { color: var(--color-ink); font-weight: 600; }
     td.num:nth-child(3) { color: var(--color-muted); }
-    td:nth-child(5) { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-muted); white-space: nowrap; }
+    td:nth-child(6) { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--color-muted); white-space: nowrap; }
     td.largo { min-width: 120px; overflow-wrap: break-word; }
     td.largo:nth-child(4) { min-width: 220px; max-width: 340px; }
     tbody tr { transition: background-color var(--dur-micro) var(--ease-out); }
@@ -605,6 +605,7 @@ REASIGNADO_OK
                   <th class="num">Flujo</th>
                   <th class="num">Subflujo</th>
                   <th>Título</th>
+                  <th>Estado del flujo</th>
                   <th>Fecha</th>
                   <th>Empleado</th>
                   <th>Nombre</th>
@@ -880,17 +881,18 @@ REASIGNADO_OK
 
   /* Estado de cada flujo en la revision (/cancel/preview). texto puede ser una funcion del item. */
   const ESTADOS = {
-    abierto: { etq: 'Abierto', tipo: 'ok', texto: 'Acuerdo en curso en Adobe Sign, sin firmas concluidas.' },
+    abierto: { etq: 'Pendiente de firma', tipo: 'ok', texto: 'Acuerdo en curso en Adobe Sign, sin firmas concluidas.' },
     firma_parcial: {
       etq: 'Firma parcial',
       tipo: 'aviso',
       texto: (it) => 'Acuerdo en curso con ' + (Number.isFinite(it.signedCount) ? it.signedCount + ' firma(s) ya concluida(s)' : 'firmas ya concluidas') + '.'
     },
-    ya_cancelado: { etq: 'Ya cancelado', tipo: 'neutro', texto: 'El acuerdo ya está cancelado en Adobe Sign; no se vuelve a cancelar.' },
+    ya_cancelado: { etq: 'Cancelado', tipo: 'neutro', texto: 'El acuerdo ya está cancelado en Adobe Sign; no se vuelve a cancelar.' },
     firmado: { etq: 'Firmado', tipo: 'aviso', texto: 'Firmado por todos en Adobe Sign. Regularice el flujo de contratación; no se cancela.' },
     rechazado: { etq: 'Rechazado', tipo: 'error', texto: 'Un firmante rechazó el acuerdo en Adobe Sign. No se cancela.' },
     no_cancelable: { etq: 'No cancelable', tipo: 'error', texto: 'El estado del acuerdo en Adobe Sign no permite cancelarlo.' },
     concluido: { etq: 'Concluido', tipo: 'neutro', texto: 'El acuerdo de este flujo ya concluyó; no hay nada que cancelar.' },
+    caducado: { etq: 'Caducado', tipo: 'neutro', texto: 'El plazo de firma venció y el acuerdo caducó en Adobe Sign; no hay nada que cancelar.' },
     ambiguo: { etq: 'Ambiguo', tipo: 'error', texto: 'El flujo tiene más de un acuerdo de firma abierto. No se cancela ninguno.' },
     no_encontrado: {
       etq: 'Sin acuerdo',
@@ -1327,11 +1329,16 @@ REASIGNADO_OK
     const def = defCodigo(codigo);
     let etq = 'Desconocido';
     let tipo = 'neutro';
+    /* Caducado: Adobe respondio EXPIRED (NOT_CANCELABLE) o el registro del orquestador ya cerro por caducidad (AGREEMENT_CLOSED) */
+    const caducado = outcome === 'refused' && (String(it.adobeStatus).toUpperCase() === 'EXPIRED'
+      || (codigo === 'AGREEMENT_CLOSED' && esObjeto(it.agreement) && it.agreement.state === 'expired'));
     if (outcome === 'cancelled') { etq = it.alreadyCancelled === true ? 'Ya estaba cancelado' : 'Cancelado'; tipo = 'ok'; }
+    else if (caducado) { etq = 'Caducado'; tipo = 'neutro'; }
     else if (outcome === 'refused') { etq = 'No cancelado'; tipo = 'error'; }
     else if (outcome === 'pending') { etq = 'Pendiente'; tipo = 'aviso'; }
     let texto = def ? def.mensaje : (typeof it.message === 'string' ? it.message : '');
     if (outcome === 'cancelled') texto = it.alreadyCancelled === true ? 'El acuerdo ya estaba cancelado en Adobe Sign.' : 'Acuerdo cancelado en Adobe Sign.';
+    if (caducado) texto = 'El plazo de firma venció y el acuerdo caducó en Adobe Sign; no había nada que cancelar.';
     const extra = [];
     if (it.agreementId) extra.push('Acuerdo: ' + String(it.agreementId));
     if (it.adobeStatus) extra.push('Estado en Adobe Sign: ' + String(it.adobeStatus));
@@ -1711,6 +1718,17 @@ REASIGNADO_OK
     return negativo(f.estadoFlujo) || negativo(f.estado);
   }
 
+  /* Texto de la columna "Estado del flujo" (estado del proceso padre en Content, columna EstadoFlujo del LiveReport).
+     Vacio o no numerico (LiveReport sin esa columna) = guion. Otros enteros se muestran con su codigo: sin significado confirmado. */
+  function estadoFlujoTexto(v) {
+    const t = String(v === undefined || v === null ? '' : v).trim();
+    if (!/^-?\d+$/.test(t)) return '—';
+    if (t === '2') return 'En curso';
+    if (t === '-1') return 'Concluido';
+    if (t === '-2') return 'Detenido';
+    return 'Otro (código ' + t + ')';
+  }
+
   /* Une filas con el mismo WorkID (un flujo con varios subflujos): la seleccion es por WorkID (se cancela y detiene el padre).
      cerrado: todos sus subflujos estan cerrados en Content. Los datos mostrados son los de un subflujo abierto, si hay. */
   function leerFilas() {
@@ -1781,6 +1799,7 @@ REASIGNADO_OK
         h('td', { class: 'num' }, f.workId),
         h('td', { class: 'num' }, f.subs.join(', ')),
         h('td', { class: 'largo', title: f.tituloFirma || null }, f.titulo),
+        h('td', null, estadoFlujoTexto(f.estadoFlujo)),
         h('td', null, f.fecha),
         h('td', { class: 'largo' }, f.empleado || f.correo),
         h('td', { class: 'largo' }, f.nombre),

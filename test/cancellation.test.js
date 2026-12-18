@@ -1818,6 +1818,10 @@ test('POST /cancel: fluxo sem acordo, já assinado, Adobe indisponível — recu
     setup(w);
     const item = (await (await authThenCancel(w)).json()).items[0];
     assert.deepEqual([item.outcome, item.code], ['refused', code]);
+    // a página mostra "Caducado" a partir do adobeStatus do item do lote
+    if (code === 'NOT_CANCELABLE') assert.equal(item.adobeStatus, 'EXPIRED');
+    if (code === 'AGREEMENT_CLOSED') assert.equal(item.agreement && item.agreement.state, 'completed');
+    assert.equal(w.adobe.cancelled.length, 0);
     await w.close();
   }
 
@@ -2089,16 +2093,17 @@ test('prévia: cada estado da tabela, sem cancelar no Adobe nem escrever no repo
   const byWf = Object.fromEntries(body.items.map((i) => [i.workflowId, i]));
   const expected = {
     3101: ['abierto', true], 3102: ['firma_parcial', true], 3103: ['firmado', false], 3104: ['rechazado', false],
-    3105: ['ya_cancelado', true], 3106: ['no_cancelable', false], 3107: ['concluido', false], 3108: ['ambiguo', false],
+    3105: ['ya_cancelado', true], 3106: ['caducado', false], 3107: ['concluido', false], 3108: ['ambiguo', false],
     3109: ['no_encontrado', false], 3110: ['no_existe_en_adobe', false], 3111: ['no_disponible', null]
   };
   assert.deepEqual(body.items.map((i) => i.workflowId), wf, 'mesma ordem do atributo');
+  assert.match(byWf[3106].message, /caducó/);
   for (const [id, [state, cancelable]] of Object.entries(expected)) {
     assert.deepEqual([byWf[id].state, byWf[id].cancelable], [state, cancelable], id);
     assert.ok(byWf[id].message, `${id} tem mensagem`);
   }
   assert.deepEqual(body.summary, {
-    total: 11, abierto: 1, firma_parcial: 1, firmado: 1, rechazado: 1, ya_cancelado: 1, no_cancelable: 1, concluido: 1,
+    total: 11, abierto: 1, firma_parcial: 1, firmado: 1, rechazado: 1, ya_cancelado: 1, caducado: 1, concluido: 1,
     ambiguo: 1, no_encontrado: 1, no_existe_en_adobe: 1, no_disponible: 1
   });
   assert.equal(body.subworkflowIgnored, false);
@@ -2166,6 +2171,42 @@ test('prévia: com vários alvos o subflujo é ignorado; com um alvo desempata',
   body = await (await authThenCancel(world, undefined, { path: '/cancel/preview' })).json();
   assert.deepEqual(body.items.map((i) => i.state), ['ambiguo', 'no_encontrado']);
   assert.equal(body.subworkflowIgnored, true);
+  assert.equal(world.adobe.cancelled.length, 0);
+  await world.close();
+});
+
+test('prévia: último acordo expirado no pipeline (registro fechado, state expired) => caducado sem consultar o Adobe; concluido segue concluido', async () => {
+  const world = await cancelWorld();
+  seedCancelFlow(world, { fields: { 'ID Flujo a Cancelar': ['3112', '3107'] } });
+  open(world, 'AG-3112', { workflowId: '3112', subworkflowId: '3112', sendonDone: true, state: 'expired' });
+  open(world, 'AG-3107', { workflowId: '3107', subworkflowId: '3107', sendonDone: true, state: 'completed' });
+  const ids = ['AG-3112', 'AG-3107'];
+  const before = snapshot(world, ids);
+
+  const r = await authThenCancel(world, undefined, { path: '/cancel/preview' });
+  assert.equal(r.status, 200, await r.clone().text());
+  const body = await r.json();
+  const byWf = Object.fromEntries(body.items.map((i) => [i.workflowId, i]));
+  assert.deepEqual([byWf['3112'].state, byWf['3112'].cancelable, byWf['3112'].agreementId], ['caducado', false, 'AG-3112']);
+  assert.match(byWf['3112'].message, /caducó/);
+  assert.equal(byWf['3112'].agreement.id, 'AG-3112');
+  assert.deepEqual([byWf['3107'].state, byWf['3107'].cancelable], ['concluido', false]);
+  assert.deepEqual(body.summary, { total: 2, caducado: 1, concluido: 1 });
+
+  assert.equal(world.calls.filter((c) => c[0] === 'adobe.getAgreement').length, 0, 'registro fechado não consulta o Adobe');
+  assert.equal(world.adobe.cancelled.length, 0);
+  assert.equal(snapshot(world, ids), before, 'registros e histórico intactos');
+  await world.close();
+});
+
+test('prévia: outro status não cancelável (ARCHIVED) continua no_cancelable; só EXPIRED vira caducado', async () => {
+  const world = await batchWorld(['3101']);
+  world.adobe.agreements['AG-3101'].status = 'ARCHIVED';
+  const r = await authThenCancel(world, undefined, { path: '/cancel/preview' });
+  assert.equal(r.status, 200, await r.clone().text());
+  const body = await r.json();
+  assert.deepEqual([body.items[0].state, body.items[0].cancelable, body.items[0].adobeStatus], ['no_cancelable', false, 'ARCHIVED']);
+  assert.deepEqual(body.summary, { total: 1, no_cancelable: 1 });
   assert.equal(world.adobe.cancelled.length, 0);
   await world.close();
 });
